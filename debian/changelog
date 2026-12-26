@@ -1,3 +1,25 @@
+opencode (2.6.1-0parrot3) echo; urgency=medium
+
+  * Install the application icon from its new upstream path
+    (packages/desktop/apps/desktop/assets/icon-prod/icon.png); the old
+    packages/desktop/icons/prod/icon.png no longer exists in 2.6.1 and
+    dh_auto_install failed.
+
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Thu, 17 Dec 2026 16:50:46 +0100
+
+opencode (2.6.1-0parrot2) echo; urgency=medium
+
+  * Build the CLI headless (--skip-web-ui) on every architecture:
+    upstream 2.6.x moved the browser web UI to a separate wasm32 Rust
+    application built via packages/desktop/scripts/web.ps1 (PowerShell,
+    Rust 1.99, wasm-bindgen, Binaryen), so the build aborted with "Rune
+    Web bundle not found at packages/desktop/target/web". Drop the web
+    UI desktop launcher, its wrapper and the xdg-utils dependency;
+    update the package description and clean/build-ignore paths for the
+    new layout.
+
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Thu, 17 Dec 2026 15:54:43 +0100
+
 opencode (2.6.1-0parrot1) echo; urgency=medium
 
   * New upstream version 2.6.1

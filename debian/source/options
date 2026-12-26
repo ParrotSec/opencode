@@ -7,9 +7,11 @@ tar-ignore = "dist"
 # sbuild HOME redirect scratch dir (created during build).
 extend-diff-ignore = "(^|/)debian/fakehome(/|$)"
 tar-ignore = "debian/fakehome"
-# Upstream build output (embedded web UI vite build + compiled CLI) if a
-# binary build already ran in this tree.
-extend-diff-ignore = "packages/(app|cli)/dist(/|$)"
+# Upstream build output (compiled CLI, embedded web UI stages and ripgrep
+# cache) if a binary build already ran in this tree.
+extend-diff-ignore = "packages/(cli|desktop)/dist(/|$)"
+extend-diff-ignore = "packages/cli/\\.cache(/|$)"
+extend-diff-ignore = "packages/desktop/target(/|$)"
 # The models.dev catalog snapshot is refreshed at build time (see
 # debian/rules); keep that change out of any regenerated source diff.
 extend-diff-ignore = "packages/core/src/models-dev/snapshot\.txt"

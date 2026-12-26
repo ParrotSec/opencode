@@ -12,8 +12,8 @@
 #   2. installs the npm dependencies with `bun install` (pinned by the
 #      committed bun.lock), and
 #   3. builds the CLI for the build host's architecture only with
-#      `bun run script/build.ts --single --skip-install` in packages/cli
-#      (upstream 2.x monorepo layout; the web UI is embedded by default).
+#      `bun run script/build.ts --single --skip-install --skip-web-ui` in
+#      packages/cli (upstream 2.x monorepo layout; headless, no web UI).
 #
 # The Bun toolchain, the npm dependencies and the models.dev provider catalog
 # are fetched from the network at build time: this package REQUIRES a
@@ -27,20 +27,20 @@
 # The binary also refreshes the catalog live at runtime, so a failed
 # refresh only means an older floor, never a stale user experience.
 #
-# Build and embed the web UI (amd64 only) so the desktop launcher can
-# start `opencode serve` (the `web` command was replaced by `serve` in
-# upstream 2.x). The terminal TUI and all regular CLI commands remain
-# available through /usr/bin/opencode on every architecture.
+# The browser web UI is skipped (--skip-web-ui) on every architecture:
+# upstream 2.6.x builds it as a separate wasm32 Rust application through
+# packages/desktop/scripts/web.ps1 (PowerShell, Rust 1.99 toolchain,
+# wasm-bindgen and Binaryen), which is not a practical build dependency
+# for the package and previously stalled on arm64 workers. The terminal
+# TUI, the CLI and the headless `opencode serve` API server remain fully
+# functional.
 #
-# The web UI build (a large vite build, then a synchronous brotli-11
-# compression of the archive) and Bun's bytecode compilation are silent for
+# Bun's bytecode compilation and the dependency install are silent for
 # long stretches, which looks like a hung build to inactivity watchdogs on
-# slow (arm64) workers. override_dh_auto_build therefore runs
-# debian/heartbeat.sh in the background: it prints load, available memory,
-# the kernel oom_kill delta and a snapshot of the build processes (state,
-# %cpu, command) every 10 minutes, which keeps the log alive for the
-# watchdog. An arm64 build previously sat with load 0.00 and all build
-# processes idle for ~50 minutes until the watchdog killed it, so after two
+# slow workers. override_dh_auto_build therefore runs debian/heartbeat.sh
+# in the background: it prints load, available memory, the kernel oom_kill
+# delta and a snapshot of the build processes (state, %cpu, command) every
+# 10 minutes, which keeps the log alive for the watchdog. After two
 # consecutive all-idle samples the heartbeat also dumps each build
 # process's wait site (kernel wait channel, syscall, RSS) to the log,
 # turning a silent hang into a diagnosable one. The heartbeat lives in a
@@ -76,24 +76,6 @@ BUN_TARGET_ARCH := arm64
 BUN_DL_ARCH := aarch64
 else
 $(error opencode: unsupported DEB_HOST_ARCH $(DEB_HOST_ARCH))
-endif
-
-# Embedded web UI: the UI is produced by a large vite build whose arm64
-# builds have repeatedly stalled silently on the build workers (all build
-# processes idle for ~50 minutes until the inactivity watchdog killed the
-# build). Skip it on arm64 (--skip-web-ui) and do not install the OpenCode
-# Web desktop launcher there: the binary then embeds an empty app archive,
-# while the terminal UI, the CLI and the headless `serve` API server remain
-# fully functional. Revisit once the heartbeat stall detector has identified
-# the arm64 vite stall.
-ifeq ($(DEB_HOST_ARCH),arm64)
-WEBUI_BUILD_FLAGS := --skip-web-ui
-WEBUI_MODE := skipped
-WEBUI_DESKTOP :=
-else
-WEBUI_BUILD_FLAGS :=
-WEBUI_MODE := embedded
-WEBUI_DESKTOP := debian/opencode-web.desktop
 endif
 
 BUN_HOME := $(CURDIR)/debian/.bun-toolchain
@@ -140,10 +122,10 @@ override_dh_auto_build:
 	echo "    loudly if the lockfile ever drifts; lifecycle scripts skipped:"; \
 	echo "    native modules ship prebuilt binaries and need no node-gyp)"; \
 	bun install --frozen-lockfile --ignore-scripts; \
-	echo "==> building $(DIST_NAME) (single target, web UI $(WEBUI_MODE))"; \
+	echo "==> building $(DIST_NAME) (single target, headless: no web UI)"; \
 	cd packages/cli; \
 	OPENCODE_VERSION=$(UPSTREAM_VERSION) \
-		bun run script/build.ts --single --skip-install $(WEBUI_BUILD_FLAGS); \
+		bun run script/build.ts --single --skip-install --skip-web-ui; \
 	kill $$HEARTBEAT_PID 2>/dev/null || true
 
 # ----------------------------------------------------------------------------
@@ -157,22 +139,16 @@ override_dh_auto_test:
 
 # ----------------------------------------------------------------------------
 # Install the compiled binary at a stable, architecture-independent path,
-# provide the terminal command, and add separate Web and CLI desktop entries.
+# provide the terminal command, and add a CLI desktop entry.
 # ----------------------------------------------------------------------------
 override_dh_auto_install:
 	install -D -m 0755 "$(DIST_DIR)/bin/opencode" \
 		debian/opencode/usr/lib/opencode/opencode
 	install -D -m 0755 debian/opencode-wrapper \
 		debian/opencode/usr/bin/opencode
-ifneq ($(WEBUI_DESKTOP),)
-	install -D -m 0755 debian/opencode-web \
-		debian/opencode/usr/bin/opencode-web
-	install -D -m 0644 debian/opencode-web.desktop \
-		debian/opencode/usr/share/applications/opencode-web.desktop
-endif
 	install -D -m 0644 debian/opencode-cli.desktop \
 		debian/opencode/usr/share/applications/opencode-cli.desktop
-	install -D -m 0644 packages/desktop/icons/prod/icon.png \
+	install -D -m 0644 packages/desktop/apps/desktop/assets/icon-prod/icon.png \
 		debian/opencode/usr/share/pixmaps/opencode.png
 
 # Bun standalone executables append their compiled module graph to the ELF.
@@ -188,5 +164,11 @@ override_dh_dwz:
 # Clean.
 # ----------------------------------------------------------------------------
 override_dh_auto_clean:
-	rm -rf "$(BUN_HOME)" node_modules packages/cli/dist packages/app/dist debian/fakehome
+	rm -rf "$(BUN_HOME)" node_modules packages/cli/dist packages/cli/.cache \
+		packages/desktop/target debian/fakehome
 	dh_auto_clean
+
+# dh_clean would delete upstream's vendored Cargo.toml.orig metadata files as
+# editor/merge leftovers; keep them in the source tree.
+override_dh_clean:
+	dh_clean --exclude=Cargo.toml.orig

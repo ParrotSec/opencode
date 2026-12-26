@@ -1,17 +1,18 @@
 Source: opencode
 Section: utils
 Priority: optional
-Maintainer: Parrot Security <team@parrotsec.org>
+Maintainer: Parrot Dev Team <team@parrotsec.org>
+Uploaders: Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>
 Build-Depends: debhelper-compat (= 13), curl, ca-certificates, unzip
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://opencode.ai
-Vcs-Browser: https://github.com/anomalyco/opencode
-Vcs-Git: https://github.com/anomalyco/opencode.git
+Vcs-Browser: https://gitlab.com/parrotsec/packages/opencode
+Vcs-Git: https://gitlab.com/parrotsec/packages/opencode.git
 
 Package: opencode
 Architecture: amd64 arm64
-Depends: ${misc:Depends}, ${shlibs:Depends}, xdg-utils
+Depends: ${misc:Depends}, ${shlibs:Depends}
 Suggests: git
 Description: open source AI coding agent for the terminal
  opencode is an open-source AI coding agent. It provides an interactive
@@ -24,22 +25,7 @@ Description: open source AI coding agent for the terminal
  dependencies are embedded), so it has no Node.js runtime dependency.
  .
  The interactive terminal UI and all other commands remain available by
- running `opencode` from a terminal, and `opencode serve` (the `web`
- command was renamed upstream) runs the local API and web server,
- printing its URL. On amd64 the package includes the embedded web UI and
- an OpenCode Web desktop launcher (`opencode-web`) that starts the
- server, prints the complete login (the username is always "opencode";
- the session password is generated at startup) and opens the web UI in
- the default browser automatically. On arm64 the web UI is omitted
- because its large build stalls on the current arm64 build workers; the
- web launcher is not installed there, and the terminal UI, the CLI and
- the API server are fully functional on both architectures.
- .
- Build note: opencode is built from source with Bun (not packaged in
- Debian). The Bun toolchain, the npm dependencies (pinned by the upstream
- bun.lock) and the models.dev provider catalog snapshot (upstream ships it
- as a committed file; the build refreshes it best-effort) are fetched from
- the network at build time, so the build requires a network-enabled build
- worker and will not run on an offline buildd. The program also refreshes
- the catalog live at runtime, so users on networked machines always see
- the current model list.
+ running `opencode` from a terminal, and `opencode serve` runs the local
+ API server. This build omits the browser web UI, which upstream now
+ ships as a separate WebAssembly application; the terminal UI, CLI and
+ API server are fully functional.

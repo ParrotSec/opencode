@@ -1,8 +1,7 @@
 #!/bin/sh
 # Build heartbeat / stall detector for the opencode Debian build.
 #
-# The build has long silent stretches (a large vite build of the web UI,
-# then a synchronous brotli-11 compression of the archive, then Bun's
+# The build has long silent stretches (the dependency install and Bun's
 # bytecode compilation), which look like a hung build to output-inactivity
 # watchdogs on slow arm64 workers. This script, run in the background by
 # debian/rules, prints every HEARTBEAT_INTERVAL seconds (default 600):
