@@ -29,7 +29,7 @@ pub use session_view::composer::attachments::{
 pub use session_view::images::{
     MediaStore, PreparedImage, identity, inline_images, prepare_images, view_image, viewer,
 };
-pub use handles::{PendingHandleEntry, PendingHandlePhase, PendingHandles};
+pub use handles::{PendingHandleEntry, PendingHandlePhase, PendingHandles, attach_handles};
 pub use transfer::{attach_path, cancel_upload, poll_uploads, stage_incompatible_audio, upload_clipboard};
 
 /// Active metadata for one in-flight remote upload, scoped to the [`ServerKey`] it started on so
@@ -259,6 +259,11 @@ impl<C> Attach<C> {
         self.store.transcript_ready(t)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_transcript_layout(&self, t: &Transcript) -> bool {
+        self.store.poll_transcript_layout(t)
+    }
+
     /// Forwards [`MediaStore::adopt`] to [`Self::store`].
     pub fn adopt(&self, prepared: &[PreparedImage]) {
         self.store.adopt(prepared);
@@ -374,8 +379,8 @@ pub trait AttachmentsHost: opencode_kernel::AppFeedback {
     }
 
     /// What the selected model reads natively besides text (images, PDFs, audio; `attachments.ts:75`).
-    fn attachment_input(&self) -> session_view::pickers::AttachmentInput {
-        session_view::pickers::AttachmentInput { image: true, pdf: true, audio: false }
+    fn attachment_input(&self) -> opencode_kit::model::AttachmentInput {
+        opencode_kit::model::AttachmentInput { image: true, pdf: true, audio: false }
     }
     /// Notifies the host that the draft changed (for example, ending prompt-history recall).
     fn on_draft_edited(&mut self) {}

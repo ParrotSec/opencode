@@ -1,8 +1,8 @@
 //! A persistent PTY attachment from a page: the same worker as natively (`Worker::step`, the
 //! connection and size machines), on a task of the page's event loop instead of a thread. The
-//! snapshot and the connect ticket are HTTP reads, made on `rune_core::task` work where a request
-//! waits without holding the page; the socket is the page's own `WebSocket`, whose listeners
-//! queue what arrives and wake the task (`SocketWait`).
+//! snapshot and the connect ticket are async HTTP reads awaited on that task without holding the
+//! page; the socket is the page's own `WebSocket`, whose listeners queue what arrives and wake the
+//! task (`SocketWait`).
 //!
 //! To keep browser `bfcache` unblocked, `pagehide` synchronously closes any open `WebSocket` and
 //! parks the worker in [`PageLifecycle::Suspended`]; `pageshow` transitions to
@@ -13,12 +13,15 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::future::{Future, poll_fn};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::task::Poll;
 use std::time::Duration;
 
+use opencode_kit::async_task::spawn_async;
 use opencode_kit::client::Server;
 use opencode_kit::persistent_pty::{PersistentPtySnapshot, attachment_id};
 use rune_core::Waker;
@@ -78,14 +81,14 @@ enum AttachReady {
 enum ReadyStep {
     Ready,
     Suspended,
-    Failed(SessionStatus),
+    Failed((SessionStatus, bool)),
     Wait(Option<Duration>),
 }
 
 impl AttachReady {
     fn step(&mut self, ws: PageWsPhase, overflowed: bool, module: LoadStatus) -> ReadyStep {
         if module == LoadStatus::Failed {
-            return ReadyStep::Failed(SessionStatus::Failed(ENGINE_LOAD_FAILED.into()));
+            return ReadyStep::Failed((SessionStatus::Failed(ENGINE_LOAD_FAILED.into()), false));
         }
         if ws == PageWsPhase::Suspended {
             return ReadyStep::Suspended;
@@ -119,14 +122,12 @@ impl AttachReady {
 #[derive(Default)]
 struct BufferedCmds {
     queue: VecDeque<WorkerCmd>,
+    last_resize: Option<WorkerCmd>,
 }
 
 impl BufferedCmds {
     fn is_control(cmd: &WorkerCmd) -> bool {
-        matches!(
-            cmd,
-            WorkerCmd::Resize { .. } | WorkerCmd::SetTheme(_) | WorkerCmd::Persist(_) | WorkerCmd::Show(_)
-        )
+        matches!(cmd, WorkerCmd::SetTheme(_) | WorkerCmd::Persist(_) | WorkerCmd::Show(_))
     }
 
     fn push(&mut self, cmd: WorkerCmd) {
@@ -136,10 +137,8 @@ impl BufferedCmds {
                 self.queue.retain(|c| !matches!(c, WorkerCmd::MouseMove(_)));
             }
             WorkerCmd::Resize { .. } => {
-                if let Some(slot) = self.queue.iter_mut().find(|c| matches!(c, WorkerCmd::Resize { .. })) {
-                    *slot = cmd;
-                    return;
-                }
+                self.last_resize = Some(cmd);
+                return;
             }
             WorkerCmd::SetTheme(_) => {
                 if let Some(slot) = self.queue.iter_mut().find(|c| matches!(c, WorkerCmd::SetTheme(_))) {
@@ -171,12 +170,24 @@ impl BufferedCmds {
         }
     }
 
+    /// Keeps the active worker's latest pane size across `pagehide` -> `pageshow` rebuilds.
+    fn preserve_worker_resize(&mut self, worker: &Worker<'_>) {
+        if let Some(cmd) = worker.latest_resize_cmd() {
+            self.last_resize.get_or_insert(cmd);
+        }
+    }
+
     /// Replays all buffered commands in strict FIFO order into `worker` once `socket` is open.
     fn replay_into(&mut self, worker: &mut Worker<'_>, socket: &mut impl Link) -> Flow {
-        if self.queue.is_empty() {
+        if self.last_resize.is_none() && self.queue.is_empty() {
             return Flow::Wait(None);
         }
         let (replay_tx, replay_rx) = channel();
+        if let Some(resize) = self.last_resize.take()
+            && replay_tx.send(resize).is_err()
+        {
+            return Flow::Wait(None);
+        }
         while let Some(cmd) = self.queue.pop_front() {
             if replay_tx.send(cmd).is_err() {
                 break;
@@ -351,14 +362,14 @@ async fn wait_while_suspended(
 }
 
 enum FetchOutcome {
-    Ready(Result<(PersistentPtySnapshot, String), SessionStatus>),
+    Ready(Result<(PersistentPtySnapshot, String), (SessionStatus, bool)>),
     Stale,
     Shutdown,
 }
 
 /// RAII guard registering the active `"terminal-snapshot"` abort tag with [`PageControl`] and
 /// aborting any in-flight `ureq_web` fetch on early exit (`pagehide` / `Stale` or
-/// `WorkerCmd::Shutdown`) so stale requests never pin a finite JSPI fiber or HTTP connection.
+/// `WorkerCmd::Shutdown`) so stale requests never pin an HTTP connection or in-flight task.
 struct FetchAbortGuard {
     tag: String,
     cancelled: Arc<AtomicBool>,
@@ -385,7 +396,7 @@ impl Drop for FetchAbortGuard {
 
 /// Fetches a fresh snapshot and one-use connect ticket stamped with `fetch_gen`, buffering
 /// incoming terminal commands and immediately aborting / discarding stale pre-suspension or
-/// shutdown requests via [`ureq_web::with_abort_tag`] and [`ureq_web::abort_tag`].
+/// shutdown requests via [`ureq_web::with_abort_tag_async`] and [`ureq_web::abort_tag`].
 #[allow(clippy::too_many_arguments)]
 async fn fetch_ticket(
     server: &Server,
@@ -401,23 +412,7 @@ async fn fetch_ticket(
     let tag = format!("terminal-snapshot:{id}:{fetch_gen}");
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut abort_guard = FetchAbortGuard::new(tag.clone(), Arc::clone(&cancelled), control);
-    let (tx, rx) = channel();
-    let (srv, pty, read_id, read_wait) = (server.clone(), pty_id.to_owned(), id.to_owned(), Arc::clone(wait));
-    let started = rune_core::task::spawn("terminal-snapshot", move || {
-        if cancelled.load(Ordering::Acquire) {
-            read_wait.notify();
-            return;
-        }
-        let (fetched, aborted) = ureq_web::with_abort_tag(&tag, || fetch(&srv, &pty, &read_id, observer));
-        if !aborted && !cancelled.load(Ordering::Acquire) {
-            tx.send(fetched).ok();
-        }
-        read_wait.notify();
-    });
-    if started.is_err() {
-        abort_guard.completed = true;
-        return FetchOutcome::Ready(Err(failed(Failure::Failed)));
-    }
+    let mut fetch_fut = std::pin::pin!(ureq_web::with_abort_tag_async(&tag, fetch(server, pty_id, id, observer)));
     loop {
         if !buffered.drain_from(cmd_rx) {
             return FetchOutcome::Shutdown;
@@ -425,23 +420,33 @@ async fn fetch_ticket(
         if control.borrow().is_stale(fetch_gen) {
             return FetchOutcome::Stale;
         }
-        match rx.try_recv() {
-            Ok(fetched) => {
-                if control.borrow().is_stale(fetch_gen) {
-                    return FetchOutcome::Stale;
+        let next = {
+            let mut wait_fut = std::pin::pin!(wait.wait(None));
+            poll_fn(|cx| {
+                if let Poll::Ready(res) = fetch_fut.as_mut().poll(cx) {
+                    return Poll::Ready(Some(res));
                 }
-                abort_guard.completed = true;
-                return FetchOutcome::Ready(fetched);
-            }
-            Err(TryRecvError::Disconnected) => {
-                if control.borrow().is_stale(fetch_gen) {
-                    return FetchOutcome::Stale;
+                if wait_fut.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(None);
                 }
-                abort_guard.completed = true;
-                return FetchOutcome::Ready(Err(failed(Failure::Failed)));
-            }
-            Err(TryRecvError::Empty) => wait.wait(None).await,
+                Poll::Pending
+            })
+            .await
+        };
+        let Some((fetched, aborted)) = next else {
+            continue;
+        };
+        if !buffered.drain_from(cmd_rx) {
+            return FetchOutcome::Shutdown;
         }
+        if control.borrow().is_stale(fetch_gen) {
+            return FetchOutcome::Stale;
+        }
+        abort_guard.completed = true;
+        if aborted || cancelled.load(Ordering::Acquire) {
+            return FetchOutcome::Ready(Err(failed(Failure::Failed)));
+        }
+        return FetchOutcome::Ready(fetched);
     }
 }
 
@@ -457,7 +462,7 @@ pub(crate) fn start(
     shared: Arc<SharedState>,
     waker: Waker,
 ) {
-    wasm_bindgen_futures::spawn_local(async move {
+    drop(spawn_async("terminal-pty", async move {
         let control = Rc::new(RefCell::new(PageControl::default()));
         let _lifecycle_guard = PageLifecycleGuard::attach(&control, &wait);
         let mut buffered = BufferedCmds::default();
@@ -551,13 +556,14 @@ pub(crate) fn start(
             let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id) else {
                 control.borrow_mut().clear_active_socket();
                 drop(socket);
-                return finish(&shared, &waker, SessionStatus::Failed(ENGINE_LOAD_FAILED.into()));
+                return finish(&shared, &waker, (SessionStatus::Failed(ENGINE_LOAD_FAILED.into()), false));
             };
-            finish(&shared, &waker, SessionStatus::Connected);
+            finish(&shared, &waker, (SessionStatus::Connected, false));
             if let Flow::End(status) = buffered.replay_into(&mut worker, &mut socket) {
                 control.borrow_mut().clear_active_socket();
                 drop(socket);
                 if control.borrow().is_stale(fetch_gen) {
+                    buffered.preserve_worker_resize(&worker);
                     continue 'attach;
                 }
                 if let Some(status) = status {
@@ -567,6 +573,7 @@ pub(crate) fn start(
             }
             let end = loop {
                 if control.borrow().is_stale(fetch_gen) || socket.phase() == PageWsPhase::Suspended {
+                    buffered.preserve_worker_resize(&worker);
                     control.borrow_mut().clear_active_socket();
                     drop(socket);
                     continue 'attach;
@@ -581,6 +588,7 @@ pub(crate) fn start(
             control.borrow_mut().clear_active_socket();
             drop(socket);
             if control.borrow().is_stale(fetch_gen) {
+                buffered.preserve_worker_resize(&worker);
                 continue 'attach;
             }
             if let Some(status) = end {
@@ -588,7 +596,7 @@ pub(crate) fn start(
             }
             return;
         }
-    });
+    }));
 }
 
 /// Explicit browser `WebSocket` lifecycle machine (replaces `open`/`closed` booleans).

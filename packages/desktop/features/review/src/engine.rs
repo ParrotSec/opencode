@@ -29,13 +29,14 @@ use reads::{
 };
 
 /// Executes a [`ReviewJob`] off the UI thread against the live [`Server`].
-pub fn execute_job(server: &Server, job: ReviewJob) -> ReviewReply {
+pub async fn execute_job(server: &Server, job: ReviewJob) -> ReviewReply {
     match job {
         ReviewJob::ReadFolder { session_id, server_base, path, mode, generation, url } => {
             // Matches `REVIEW_DIFF_TIMEOUT_MS = 30_000` (`packages/gui-plugins/src/review/model.ts`).
             let server_base = if server_base.is_empty() { server.base.clone() } else { server_base };
             let result = server
                 .get_json_within_with(&url, std::time::Duration::from_secs(30), ChangeList::read_json_bytes)
+                .await
                 .map_err(|e| e.to_string());
             ReviewReply::FolderLoaded { session_id, server_base, path, mode, generation, result }
         }
@@ -53,7 +54,8 @@ pub fn apply_reply(host: &mut dyn ReviewHost, reply: ReviewReply, tx: &mut Tx) {
 
 /// Lands the reads in flight; reads again after file events while the changes show.
 pub fn poll(host: &mut dyn ReviewHost, tx: &mut Tx) -> bool {
-    let mut changed = if host.review_surface_visible() && opencode_code_view::any_pending_docs() {
+    // Relaxed atomic check short-circuits the plugin `reads` walk when idle.
+    let mut changed = if opencode_code_view::any_pending_docs() && host.review_surface_visible() {
         crate::mobile::poll_syntax(host, tx)
     } else {
         false
@@ -495,8 +497,8 @@ fn spawn_file_text_fetch(
     review.file_fetch_session = Some(sid.clone());
     review.file_fetch.request(
         (sid, server_base, dir_key, directory, path),
-        move |(session_id, server_base, dir_key, dir, path)| {
-            let content = fetch_live_file_text(&srv, &dir, &path);
+        move |(session_id, server_base, dir_key, dir, path)| async move {
+            let content = fetch_live_file_text(&srv, &dir, &path).await;
             FetchedFileText { session_id, server_base, dir_key, path, content }
         },
     );

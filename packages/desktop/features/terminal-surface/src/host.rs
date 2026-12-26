@@ -89,6 +89,10 @@ pub trait TerminalSurfaceHost: opencode_kernel::AppEnv + opencode_kernel::AppFee
     fn is_window_blurred(&self) -> bool {
         false
     }
+    /// Background browser tabs suspend automatic terminal retries while hidden.
+    fn terminal_window_visible(&self) -> bool {
+        true
+    }
     /// Whether the session composer currently owns keyboard focus.
     fn is_composer_focused(&self) -> bool {
         false
@@ -247,8 +251,10 @@ pub trait TerminalSurfaceHost: opencode_kernel::AppEnv + opencode_kernel::AppFee
         let _ = sid;
         false
     }
-    /// Estimated `(pane_width, pane_height)` in logical points before first layout.
-    fn terminal_pane_estimate(&self) -> (f32, f32) {
+    /// Estimated `(pane_width, pane_height)` in logical points before first layout for
+    /// `session_id`, falling back to the foreground session when `None`.
+    fn terminal_pane_estimate(&self, session_id: Option<&str>) -> (f32, f32) {
+        let _ = session_id;
         (480.0, 744.0 / self.zoom().max(0.5))
     }
     /// Moves shell focus into the side pane (blurring composer) and updates active pane focus
