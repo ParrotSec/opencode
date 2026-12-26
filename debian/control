@@ -3,7 +3,11 @@ Section: utils
 Priority: optional
 Maintainer: Parrot Dev Team <team@parrotsec.org>
 Uploaders: Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>
-Build-Depends: debhelper-compat (= 13), curl, ca-certificates, unzip
+Build-Depends:
+ debhelper-compat (= 13),
+ curl,
+ ca-certificates,
+ unzip
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://opencode.ai
@@ -12,7 +16,7 @@ Vcs-Git: https://gitlab.com/parrotsec/packages/opencode.git
 
 Package: opencode
 Architecture: amd64 arm64
-Depends: ${misc:Depends}, ${shlibs:Depends}
+Depends: ${misc:Depends}, ${shlibs:Depends}, ripgrep, libwayland-client0
 Suggests: git
 Description: open source AI coding agent for the terminal
  opencode is an open-source AI coding agent. It provides an interactive

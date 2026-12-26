@@ -1,3 +1,13 @@
+opencode (2.6.7-0parrot1) echo; urgency=medium
+
+  * New upstream version 2.6.7.
+  * Use system ripgrep and declare the Wayland clipboard runtime
+    library.
+  * Track stable source tags with watch format 5 and resolve the build
+    architecture when invoking debian/rules directly.
+
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Sat, 26 Dec 2026 19:42:10 +0100
+
 opencode (2.6.1-0parrot3) echo; urgency=medium
 
   * Install the application icon from its new upstream path

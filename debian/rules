@@ -12,7 +12,7 @@
 #   2. installs the npm dependencies with `bun install` (pinned by the
 #      committed bun.lock), and
 #   3. builds the CLI for the build host's architecture only with
-#      `bun run script/build.ts --single --skip-install --skip-web-ui` in
+#      `bun run script/build.ts --single --skip-install --skip-web-ui --skip-ripgrep` in
 #      packages/cli (upstream 2.x monorepo layout; headless, no web UI).
 #
 # The Bun toolchain, the npm dependencies and the models.dev provider catalog
@@ -50,6 +50,7 @@
 # script file can be tested directly with /bin/sh.
 
 export DH_VERBOSE = 1
+include /usr/share/dpkg/architecture.mk
 # sbuild sets HOME=/sbuild-nonexistent (unwritable); bun needs a writable HOME
 # (install cache, tmp). Redirect HOME into the build tree.
 export HOME := $(CURDIR)/debian/fakehome
@@ -125,7 +126,7 @@ override_dh_auto_build:
 	echo "==> building $(DIST_NAME) (single target, headless: no web UI)"; \
 	cd packages/cli; \
 	OPENCODE_VERSION=$(UPSTREAM_VERSION) \
-		bun run script/build.ts --single --skip-install --skip-web-ui; \
+		bun run script/build.ts --single --skip-install --skip-web-ui --skip-ripgrep; \
 	kill $$HEARTBEAT_PID 2>/dev/null || true
 
 # ----------------------------------------------------------------------------
