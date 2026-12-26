@@ -12,20 +12,14 @@
 #   2. installs the npm dependencies with `bun install` (pinned by the
 #      committed bun.lock), and
 #   3. builds the CLI for the build host's architecture only with
-#      `bun run script/build.ts --single --skip-install --skip-web-ui --skip-ripgrep` in
+#      `bun run script/build.ts --single --skip-install --skip-web-ui` in
 #      packages/cli (upstream 2.x monorepo layout; headless, no web UI).
 #
-# The Bun toolchain, the npm dependencies and the models.dev provider catalog
-# are fetched from the network at build time: this package REQUIRES a
-# network-enabled build worker and will not build on an offline buildd.
-#
-# Upstream 2.x ships the models.dev catalog as a committed snapshot
-# (packages/core/src/models-dev/snapshot.txt) that may lag behind the live
-# catalog by weeks. The build refreshes it best-effort with upstream's own
-# update-models-snapshot.ts script (OPENCODE_MODELS_URL can override the
-# source) so offline/first-run users start from a current model list.
-# The binary also refreshes the catalog live at runtime, so a failed
-# refresh only means an older floor, never a stale user experience.
+# The Bun toolchain, the npm dependencies and the checksum-verified ripgrep
+# 16.0.0 runtime are fetched from the network at build time: this package
+# REQUIRES a network-enabled build worker and will not build on an offline
+# buildd. The committed models.dev catalog snapshot is used as-is for a
+# reproducible build; the binary still refreshes it live at runtime.
 #
 # The browser web UI is skipped (--skip-web-ui) on every architecture:
 # upstream 2.6.x builds it as a separate wasm32 Rust application through
@@ -118,9 +112,6 @@ override_dh_auto_build:
 	sh debian/heartbeat.sh & \
 	HEARTBEAT_PID=$$!; \
 	trap 'kill $$HEARTBEAT_PID 2>/dev/null || true' EXIT; \
-	echo "==> refreshing the bundled models.dev catalog snapshot (best-effort, 300s timeout)"; \
-	timeout 300 bun run --cwd packages/core script/update-models-snapshot.ts \
-		|| echo "==> WARNING: models.dev refresh failed or timed out; keeping the upstream snapshot"; \
 	echo "==> bun install --frozen-lockfile (deps pinned by bun.lock; fail"; \
 	echo "    loudly if the lockfile ever drifts; lifecycle scripts skipped:"; \
 	echo "    native modules ship prebuilt binaries and need no node-gyp)"; \
@@ -128,7 +119,7 @@ override_dh_auto_build:
 	echo "==> building $(DIST_NAME) (single target, headless: no web UI)"; \
 	cd packages/cli; \
 	OPENCODE_VERSION=$(UPSTREAM_VERSION) \
-		bun run script/build.ts --single --skip-install --skip-web-ui --skip-ripgrep; \
+		bun run script/build.ts --single --skip-install --skip-web-ui; \
 	kill $$HEARTBEAT_PID 2>/dev/null || true
 
 # ----------------------------------------------------------------------------

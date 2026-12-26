@@ -12,6 +12,3 @@ tar-ignore = "debian/fakehome"
 extend-diff-ignore = "packages/(cli|desktop)/dist(/|$)"
 extend-diff-ignore = "packages/cli/\\.cache(/|$)"
 extend-diff-ignore = "packages/desktop/target(/|$)"
-# The models.dev catalog snapshot is refreshed at build time (see
-# debian/rules); keep that change out of any regenerated source diff.
-extend-diff-ignore = "packages/core/src/models-dev/snapshot\.txt"

@@ -1,3 +1,17 @@
+opencode (2.6.7-0parrot3) echo; urgency=medium
+
+  * Add libgcc-s1 and libstdc++6 runtime dependencies for the embedded
+    native modules.
+  * Embed the checksum-verified ripgrep 16.0.0 instead of depending on
+    the older system ripgrep package.
+  * Use the committed models.dev catalog snapshot during the build
+    instead of refreshing it from the network before dependency
+    installation.
+  * Clarify third-party licensing in debian/copyright and remove the
+    obsolete snapshot ignore option.
+
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Sat, 26 Dec 2026 20:13:43 +0100
+
 opencode (2.6.7-0parrot2) echo; urgency=medium
 
   * Build with the latest stable Bun release 1.5.0, which satisfies

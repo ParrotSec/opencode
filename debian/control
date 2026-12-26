@@ -16,7 +16,7 @@ Vcs-Git: https://gitlab.com/parrotsec/packages/opencode.git
 
 Package: opencode
 Architecture: amd64 arm64
-Depends: ${misc:Depends}, ${shlibs:Depends}, ripgrep, libwayland-client0
+Depends: ${misc:Depends}, ${shlibs:Depends}, libgcc-s1, libstdc++6, libwayland-client0
 Suggests: git
 Description: open source AI coding agent for the terminal
  opencode is an open-source AI coding agent. It provides an interactive

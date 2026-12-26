@@ -2,13 +2,13 @@ Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: opencode
 Upstream-Contact: Anomaly Innovations <https://github.com/anomalyco>
 Source: https://github.com/anomalyco/opencode
-Comment: The upstream source is released under the MIT license. The binary
- package ships a self-contained compiled executable produced by
- `bun build --compile`; it embeds the Bun runtime and the program's npm
- dependencies. Per the packaging decision for this package the per-dependency
- copyright of the embedded npm modules is not reproduced here; see each
- module's own package.json / LICENSE (resolved from the upstream bun.lock)
- for its terms.
+Comment: The upstream source tree is released under the MIT license. The
+ compiled executable produced by `bun build --compile` additionally embeds
+ third-party npm modules and prebuilt native helpers fetched at build time.
+ Those components remain under their own licenses (including Apache-2.0, BSD
+ and ISC terms); their per-component copyright notices are not reproduced in
+ this source-package metadata. See each package's LICENSE and package.json in
+ the dependency graph resolved from upstream's bun.lock.
 
 Files: *
 Copyright: 2024-2026 Anomaly Innovations and opencode contributors
