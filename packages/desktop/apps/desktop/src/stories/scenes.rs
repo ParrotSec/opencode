@@ -17,6 +17,11 @@ pub(crate) fn open_scene(s: &mut App) {
 pub(crate) fn open_settled(s: &mut App) {
     open_scene(s);
     s.finish_stream();
+    // Fixture data marks background tabs running (e.g. `ses_fx0006`); clear them so settled
+    // scenes stay quiescent without background tab spinners (`busy_scene` re-inserts the open id).
+    if !s.running.is_empty() {
+        s.running.clear();
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,12 +35,91 @@ pub(crate) fn busy_scene(s: &mut App) {
     }
 }
 
-/// Shows the scene in Tabs at the side rather than Desktop's default top tabs.
+/// Shows the scene in side tabs (the Sidebar sorted by Manual) rather than Desktop's default top tabs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn side_tabs(s: &mut App) {
-    s.settings.new_navigation.mode = crate::settings::new_navigation::NavMode::Tabs;
-    s.settings.new_navigation.tab_position = crate::settings::new_navigation::TabPosition::Side;
+    s.settings.new_navigation.mode = crate::settings::new_navigation::NavMode::Sessions;
+    s.settings.new_navigation.sidebar_sort = crate::settings::new_navigation::SidebarSort::Manual;
     *s.layout = crate::layout_state::Shell::at_rest(s.settings.effective_tab_layout());
+}
+
+/// Pins two of the fixture's sessions.
+#[cfg(not(target_arch = "wasm32"))]
+fn pin_two(s: &mut App) {
+    let srv = crate::servers::runtime::active(s).clone();
+    for id in ["ses_fx0003aaaaaaaaaaaaaaaaaa", "ses_fx0006aaaaaaaaaaaaaaaaaa"] {
+        crate::tabs::pins::update(s, |d| d.pin(crate::tabs::pins::PinRef::new(srv.clone(), id)));
+    }
+}
+
+/// The Recent sidebar under Group by Status, showing the given Show on row items.
+#[cfg(not(target_arch = "wasm32"))]
+fn sidebar_rows(s: &mut App, time: bool, project: bool, server: bool) {
+    busy_scene(s);
+    side_tabs(s);
+    let nav = &mut s.settings.new_navigation;
+    nav.mode = crate::settings::new_navigation::NavMode::Sessions;
+    nav.sidebar_sort = crate::settings::new_navigation::SidebarSort::Recent;
+    nav.group_by = crate::settings::new_navigation::GroupBy::Status;
+    (nav.show_time, nav.show_project, nav.show_server) = (time, project, server);
+}
+
+/// The Recent sidebar with three sessions hidden (forever, for a day, until reply), its Hidden
+/// section folded or `open`.
+#[cfg(not(target_arch = "wasm32"))]
+fn sidebar_hidden(s: &mut App, open: bool) {
+    use crate::session_menu::preferences;
+    sidebar_rows(s, false, false, false);
+    crate::session_menu::hydrate(s);
+    let srv = crate::servers::runtime::active(s).clone();
+    preferences::update(s, preferences::Kind::Hidden, &srv, "ses_fx0005aaaaaaaaaaaaaaaaaa", true);
+    let until = s.now_minute_ms() + 24 * 60 * 60 * 1000;
+    preferences::hide_until(s, &srv, "ses_fx0009aaaaaaaaaaaaaaaaaa", until);
+    let now = *s.now_ms;
+    preferences::hide_until_reply(s, &srv, "ses_fx0011aaaaaaaaaaaaaaaaaa", now);
+    if open {
+        crate::shell::navigation::state_mut(s).collapsed.insert(crate::shell::navigation::view_model::HIDDEN.to_owned());
+    }
+}
+
+/// The Sidebar sorted by Manual, showing the given Show on row items.
+#[cfg(not(target_arch = "wasm32"))]
+fn manual_rows(s: &mut App, time: bool, project: bool, server: bool) {
+    busy_scene(s);
+    side_tabs(s);
+    let nav = &mut s.settings.new_navigation;
+    (nav.show_time, nav.show_project, nav.show_server) = (time, project, server);
+}
+
+/// The Sidebar sorted by Manual and grouped by project, one line a row.
+#[cfg(not(target_arch = "wasm32"))]
+fn manual_grouped(s: &mut App) {
+    manual_rows(s, false, false, false);
+    s.settings.new_navigation.manual_group_by = crate::settings::new_navigation::ManualGroupBy::Project;
+}
+
+/// The Sidebar sorted by Manual with the second tab carried down about one and a half rows.
+#[cfg(not(target_arch = "wasm32"))]
+fn manual_drag(s: &mut App, time: bool, project: bool) {
+    use crate::tabs::sections::{self as sec, drag};
+    manual_rows(s, time, project, false);
+    let Some(lead) = s.tabs.get(1).map(crate::tabs::Tab::uid) else { return };
+    let end = crate::view::sidebar::sections::look::section_style(s);
+    let row_h = end.row_h(&lead, false);
+    let spec = drag::TabDragSpec {
+        lead: lead.clone(),
+        uids: vec![lead],
+        items: sec::shown_items(s),
+        end,
+        grab_y: 0.0,
+        start_scroll: 0.0,
+        grouping: std::rc::Rc::new(sec::grouping(s)),
+    };
+    let st = &mut sec::state_mut(s).drag;
+    drag::step(st, drag::Event::Down { spec, touch: false });
+    for dy in [10.0, row_h, row_h * 1.6] {
+        drag::step(st, drag::Event::Move { dy, scroll_y: 0.0, viewport: None, reduced_motion: false });
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,8 +230,16 @@ rune_register::slice!(pub(crate) SCENE_LIST: Scene);
 
 #[cfg(not(target_arch = "wasm32"))]
 rune_register::register!(SCENE_LIST: Scene = [
-    ("home", |_| {}),
+    ("home", |s| {
+        *s.route = crate::Route::Home;
+        *s.gestures.home_open = true;
+    }),
     ("session", open_settled),
+    // The settled session with Experimental › Unified search off: the separate dialogs.
+    ("search-off", |s| {
+        open_settled(s);
+        s.settings.unified_search = Some(false);
+    }),
     ("streaming", streaming_scene),
     // The open session's turn still running, so Enter steers and ⌘⏎ queues.
     ("busy", busy_scene),
@@ -156,6 +248,7 @@ rune_register::register!(SCENE_LIST: Scene = [
         side_tabs(s);
         s.fixture_run.fixture["scratch"] = "/demo/opencode/scratch/560fc64f-cce4-40d2-8f1b-f23716d1f6b6".into();
         s.settings.new_navigation.mode = crate::settings::new_navigation::NavMode::Sessions;
+        s.settings.new_navigation.sidebar_sort = crate::settings::new_navigation::SidebarSort::Recent;
         s.settings.new_navigation.group_by = crate::settings::new_navigation::GroupBy::Project;
         crate::session::meta::flags::set_fixture(s, None, "no_project", true);
     }),
@@ -164,11 +257,95 @@ rune_register::register!(SCENE_LIST: Scene = [
         busy_scene(s);
         side_tabs(s);
         s.settings.new_navigation.mode = crate::settings::new_navigation::NavMode::Sessions;
+        s.settings.new_navigation.sidebar_sort = crate::settings::new_navigation::SidebarSort::Recent;
         let srv = crate::servers::runtime::active(s).clone();
         for id in ["ses_fx0003aaaaaaaaaaaaaaaaaa", "ses_fx0006aaaaaaaaaaaaaaaaaa"] {
             crate::tabs::pins::update(s, |d| d.pin(crate::tabs::pins::PinRef::new(srv.clone(), id)));
         }
     }),
+    ("sidebar-rows-none", |s| sidebar_rows(s, false, false, false)),
+    ("sidebar-recent-pinned", |s| {
+        sidebar_rows(s, false, false, false);
+        pin_two(s);
+    }),
+    // Pinned rows carry Show on row's details as every other row does.
+    ("sidebar-recent-pinned-time-project", |s| {
+        sidebar_rows(s, true, true, false);
+        pin_two(s);
+    }),
+    // Time alone: each row's end slot shows its status, or its age when it has none.
+    ("sidebar-recent-pinned-time", |s| {
+        sidebar_rows(s, true, false, false);
+        pin_two(s);
+    }),
+    ("sidebar-rows-time-actions", |s| {
+        sidebar_rows(s, true, false, false);
+        s.settings.new_navigation.row_actions = opencode_feature_settings::new_navigation::RowAction::ALL.to_vec();
+    }),
+    ("sidebar-manual-pinned-time-project", |s| {
+        manual_rows(s, true, true, false);
+        pin_two(s);
+    }),
+    ("sidebar-hidden", |s| sidebar_hidden(s, false)),
+    ("sidebar-hidden-open", |s| sidebar_hidden(s, true)),
+    ("sidebar-manual", |s| {
+        busy_scene(s);
+        side_tabs(s);
+    }),
+    ("sidebar-manual-pinned", |s| {
+        busy_scene(s);
+        side_tabs(s);
+        pin_two(s);
+    }),
+    ("sidebar-manual-time", |s| manual_rows(s, true, false, false)),
+    ("sidebar-manual-pinned-time", |s| {
+        manual_rows(s, true, false, false);
+        pin_two(s);
+    }),
+    ("sidebar-manual-time-actions", |s| {
+        manual_rows(s, true, false, false);
+        s.settings.new_navigation.row_actions = opencode_feature_settings::new_navigation::RowAction::ALL.to_vec();
+    }),
+    ("sidebar-manual-time-project", |s| manual_rows(s, true, true, false)),
+    ("sidebar-manual-project-server", |s| manual_rows(s, false, true, true)),
+    ("sidebar-manual-time-project-server", |s| manual_rows(s, true, true, true)),
+    // Grouped by project, whose rows leave the project off: Time alone on their second line.
+    ("sidebar-manual-grouped-time", |s| {
+        manual_rows(s, true, true, false);
+        s.settings.new_navigation.manual_group_by = crate::settings::new_navigation::ManualGroupBy::Project;
+    }),
+    ("sidebar-manual-grouped", |s| manual_grouped(s)),
+    // A person's section over the projects' groups: a tab moves between it and its own project.
+    ("sidebar-manual-grouped-sections", |s| {
+        manual_grouped(s);
+        let members = [1, 2].iter().filter_map(|&i| s.tabs.get(i)).map(crate::tabs::Tab::uid).collect();
+        crate::tabs::sections::state_mut(s).doc.sections =
+            vec![crate::tabs::sections::Section { id: "scene-review".into(), name: "Review".into(), collapsed: false, members }];
+    }),
+    // Every action turned on, shown on the second tab as while its menu is open.
+    ("sidebar-manual-actions", |s| {
+        manual_rows(s, true, true, false);
+        s.settings.new_navigation.row_actions = opencode_feature_settings::new_navigation::RowAction::ALL.to_vec();
+        let target = s.tabs.get(1).map(|t| crate::view::tab_strip::target(s, t));
+        s.kernel.slots.get_mut(&crate::session_menu::MENUS).on = target;
+    }),
+    // Actions on, a single line: the default row with its hover's buttons.
+    ("sidebar-manual-actions-plain", |s| {
+        manual_rows(s, false, false, false);
+        s.settings.new_navigation.row_actions = opencode_feature_settings::new_navigation::RowAction::ALL.to_vec();
+        let target = s.tabs.get(1).map(|t| crate::view::tab_strip::target(s, t));
+        s.kernel.slots.get_mut(&crate::session_menu::MENUS).on = target;
+    }),
+    // Time and Project, the second tab carried down past two-line rows: they part by its slot.
+    ("sidebar-manual-drag", |s| manual_drag(s, true, true)),
+    ("sidebar-manual-drag-plain", |s| manual_drag(s, false, false)),
+    ("sidebar-rows-time", |s| sidebar_rows(s, true, false, false)),
+    ("sidebar-rows-project", |s| sidebar_rows(s, false, true, false)),
+    ("sidebar-rows-server", |s| sidebar_rows(s, false, false, true)),
+    ("sidebar-rows-time-project", |s| sidebar_rows(s, true, true, false)),
+    ("sidebar-rows-time-server", |s| sidebar_rows(s, true, false, true)),
+    ("sidebar-rows-project-server", |s| sidebar_rows(s, false, true, true)),
+    ("sidebar-rows-time-project-server", |s| sidebar_rows(s, true, true, true)),
     // Running turn with two active subagents so Working sits above the floating subagents pill.
     ("busy-subagents", |s| {
         busy_scene(s);
@@ -194,6 +371,7 @@ rune_register::register!(SCENE_LIST: Scene = [
     ("home-tabs", |s| {
         side_tabs(s);
         *s.route = crate::Route::Home;
+        *s.gestures.home_open = true;
     }),
     // Top tabs past what the titlebar holds: they shrink to icons, then scroll.
     ("tab-overflow", |s| {

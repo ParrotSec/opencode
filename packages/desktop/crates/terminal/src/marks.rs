@@ -101,6 +101,15 @@ impl Marks {
         self.by_row.is_empty()
     }
 
+    /// Row ID of the current OSC 133 prompt while idle (between `133;A` and `133;C`).
+    #[inline]
+    pub(crate) fn idle_prompt_row(&self) -> Option<u128> {
+        match self.prompt {
+            PromptState::Active { row, started: None } => Some(row),
+            _ => None,
+        }
+    }
+
     /// The end of the next OSC 133 sequence in `bytes` (past its terminator) and its body.
     pub(crate) fn next(&mut self, bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
         self.scan.next(bytes)
@@ -173,7 +182,7 @@ impl Marks {
     }
 }
 
-/// Finds `ESC ] 133 ; <body> (BEL | ESC \)` across chunk boundaries, skipping to each ESC.
+/// Finds `ESC ] 133 ; <body> (BEL | ESC \)` across chunk boundaries, skipping to each prefix.
 #[derive(Default)]
 enum Scan {
     #[default]
@@ -191,9 +200,16 @@ impl Scan {
         loop {
             match self {
                 Self::Idle => {
-                    let pos = memchr::memchr(0x1b, rest)?;
-                    rest = rest.get(pos + 1..)?;
-                    *self = Self::Prefix(1);
+                    let Some(pos) = memchr::memmem::find(rest, &PREFIX) else {
+                        if let Some(len) =
+                            (1..PREFIX.len()).rev().find(|&n| rest.ends_with(&PREFIX[..n]))
+                        {
+                            *self = Self::Prefix(len as u8);
+                        }
+                        return None;
+                    };
+                    rest = &rest[pos + PREFIX.len()..];
+                    *self = Self::Body { buf: Vec::new(), esc: false };
                 }
                 Self::Prefix(matched) => {
                     let (&b, tail) = rest.split_first()?;

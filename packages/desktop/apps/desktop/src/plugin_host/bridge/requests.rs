@@ -46,7 +46,7 @@ fn dismisses_message_popup(request: &Request) -> bool {
             | Request::OpenExternal(_) | Request::Reveal(_) | Request::OpenSettings(_)
             | Request::OpenDraft { .. } | Request::NewDraft { .. } | Request::OpenProject { .. }
             | Request::Toast { .. } | Request::OpenDialog { .. } | Request::OpenPopover { .. }
-            | Request::OpenIn { .. } | Request::RunCommand { .. } | Request::OpenPanel { .. }
+            | Request::OpenIn { .. } | Request::RunCommand { .. } | Request::ConnectServer(_) | Request::OpenPanel { .. }
             | Request::TogglePanel { .. } | Request::HidePanel { .. } | Request::OpenLink { .. }
     )
 }
@@ -181,9 +181,11 @@ pub fn step_flyout(app: &mut App, plugin: Option<&std::rc::Rc<str>>, event: Flyo
 /// Pops `"plugin.dialog"` from `OverlayStack` and restores focus to whatever held it before open
 /// (yielding to any focus move the close handler itself makes).
 fn close_dialog_overlay(app: &mut App, tx: &mut Tx) {
-    for effect in app.kernel.step_overlay(opencode_kernel::OverlayEvent::Close("plugin.dialog")) {
-        if let opencode_kernel::OverlayEffect::Dismissed { restore_focus: Some(focus), .. } = effect {
-            tx.return_focus(focus, tx.focus_visible());
+    for overlay_id in ["plugin.dialog", "plugin.dialog.standard"] {
+        for effect in app.kernel.step_overlay(opencode_kernel::OverlayEvent::Close(overlay_id)) {
+            if let opencode_kernel::OverlayEffect::Dismissed { restore_focus: Some(focus), .. } = effect {
+                tx.return_focus(focus, tx.focus_visible());
+            }
         }
     }
 }
@@ -214,7 +216,9 @@ pub fn close_popover(app: &mut App, tx: &mut Tx) {
     }
     // Focus inside it goes back where it came from (`Tx::return_focus`: a press elsewhere that
     // focused something keeps it).
-    if let Overlay::Popover { back: Some(back), .. } = closed {
-        tx.return_focus(back, tx.focus_visible());
+    match closed {
+        Overlay::Popover { back: Some(back), .. } => tx.return_focus(back, tx.focus_visible()),
+        Overlay::PillMenu { anchor, .. } => tx.return_focus(anchor, tx.focus_visible() || tx.by_keys()),
+        _ => {}
     }
 }

@@ -1,5 +1,6 @@
 //! Desktop host adapter for `opencode-feature-panels` (`features/panels`).
 
+mod dispatch;
 mod fast_keys;
 mod focus;
 mod root_cache;
@@ -88,20 +89,22 @@ impl PanelsHost for App {
         fn command_chord(&self, id: &str) -> Option<Chord> = command_chord;
         fn command_strokes(&self, id: &str) -> Vec<Chord> = command_strokes;
     );
-    crate::kernel::forward_self_to!(crate::plugin_host::panels =>
+    crate::kernel::forward_self_to!(dispatch =>
         fn panel_providers(&self) -> Vec<PanelRegistration> = providers;
         fn panel_list(&self, ctx: &PanelSessionCtx<'_>) -> Vec<PanelTabDesc> = list;
         fn panel_render(&self, p: &Pal, ctx: &PanelViewCtx<'_>) -> El = render;
         fn panel_is_wide(&self, plugin: &str) -> bool = wide;
         fn panel_launchers(&self, ctx: &PanelSessionCtx<'_>) -> Vec<PanelLauncherDesc> = launchers;
-        fn open_panel_entry(&mut self, plugin: &str, id: &str, pane: SessionPane, tx: &mut Tx) = open_entry;
-        fn hover_panel_entry(&mut self, plugin: &str, id: &str, tx: &mut Tx) = hover_entry;
         fn panel_closed(&mut self, plugin: &str, session: &str, tab: &str, tx: &mut Tx) = closed;
         fn panel_closed_info(&self, plugin: &str, session: &str, tab: &PanelTabDesc) -> ClosedTabInfo = closed_info;
         fn panel_restore(&mut self, plugin: &str, session: &str, tab: &str, data: Option<&str>, tx: &mut Tx) -> bool = restore;
+        fn panel_home_pane(&self, plugin: &str) -> Option<SessionPane> = home_pane;
+    );
+    crate::kernel::forward_self_to!(crate::plugin_host::panels =>
+        fn open_panel_entry(&mut self, plugin: &str, id: &str, pane: SessionPane, tx: &mut Tx) = open_entry;
+        fn hover_panel_entry(&mut self, plugin: &str, id: &str, tx: &mut Tx) = hover_entry;
         fn panel_tab_lead(&self, p: &Pal, plugin: &str, tab: &PanelTabDesc, selected: bool) -> Option<El> = tab_lead;
         fn panel_tab_lead_stamp(&self, p: &Pal, plugin: &str, tab: &PanelTabDesc, selected: bool) -> Option<u64> = tab_lead_stamp;
-        fn panel_home_pane(&self, plugin: &str) -> Option<SessionPane> = home_pane;
     );
     crate::kernel::forward_self_to!(crate::plugin_host::native =>
         fn handle_panel_ime(&mut self, ime: &Ime) -> bool = on_ime;
@@ -179,6 +182,10 @@ impl PanelsHost for App {
         }
     }
 
+    fn panel_header_window_drag(&self) -> bool {
+        crate::view::chrome().sidebar_header()
+    }
+
     fn composer_focused_untracked(&self) -> bool {
         rune::Tracked::untracked(&self.composer).focused
     }
@@ -233,10 +240,11 @@ impl PanelsHost for App {
                     self.kernel.slots.version(&SIDE),
                 )
             {
-                return sv;
+                return sv ^ crate::surfaces::mcp_apps::panel_version(self).rotate_left(29);
             }
         }
         crate::plugin_host::surfaces_version(self)
+            ^ crate::surfaces::mcp_apps::panel_version(self).rotate_left(29)
     }
 
     fn plugin_tooltip_version(&self) -> u64 {
@@ -246,11 +254,16 @@ impl PanelsHost for App {
         )
     }
 
-    fn panel_tabs_stamp(&self) -> u64 {
-        tabs_stamp::panel_tabs_stamp(self)
-    }
+    fn panel_tabs_stamp(&self) -> u64 { tabs_stamp::panel_tabs_stamp(self) }
+    fn panel_end_slots_version(&self) -> u64 { crate::plugin_host::panel_end_slots_version(self) }
+    fn panel_end_slots(&self, p: &Pal, sid: &str, pane: SessionPane) -> Vec<El> { crate::plugin_host::panel_end_slots(self, p, sid, pane) }
+    fn panel_new_slots(&self, p: &Pal, sid: &str, pane: SessionPane, w: f32) -> Vec<El> { crate::plugin_host::panel_new_slots(self, p, sid, pane, w) }
+    fn panel_new_list_slots(&self, p: &Pal, sid: &str, pane: SessionPane, w: f32) -> Vec<El> { crate::plugin_host::panel_new_list_slots(self, p, sid, pane, w) }
 
     fn ensure_panel_plugin(&mut self, plugin: &str) {
+        if plugin == crate::surfaces::mcp_apps::PLUGIN {
+            return;
+        }
         crate::plugin_host::ensure_plugin_running(self, plugin);
     }
 
@@ -544,11 +557,9 @@ impl App {
             }
         }
         let _guard = Guard(POLL_SURFACES.replace(PollSurfaces::Empty));
-        let changed = opencode_feature_panels::keys::poll_panels_deferred(
-            self,
-            tx,
-            defer_route_settle,
-        );
+        let changed = crate::plugin_host::with_surface_version_cache(|| {
+            opencode_feature_panels::keys::poll_panels_deferred(self, tx, defer_route_settle)
+        });
         let next = if !changed && !defer_route_settle && side_quiet(self) {
             match self.panel_session_id() {
                 None => None,
@@ -695,6 +706,7 @@ impl App {
     }
 
     fwd_panels! {
+        pub fn panels_escape_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool;
         pub fn panels_ime(&mut self, ime: &Ime) -> bool;
         pub fn panels_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool;
         pub(crate) fn bottom_has_candidate(&self) -> bool = dock;
@@ -729,6 +741,7 @@ impl Feature<App> for PanelsFeature {
             .register_slot(&crate::session_cost::COST_BUMPS);
         builder.register_overlay(
             opencode_kernel::OverlayRegistration::<App>::new("overlay.panel_menus")
+                .with_is_open(|s| !matches!(s.kernel.slots.get(&SIDE).menu, SideMenu::Closed))
                 .with_render(crate::overlays::layer::FLOATING_CHROME, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     view::context_menus(s, p)
@@ -737,6 +750,7 @@ impl Feature<App> for PanelsFeature {
         );
         builder.register_overlay(
             opencode_kernel::OverlayRegistration::<App>::new("overlay.panel_drag")
+                .with_is_open(|s| matches!(s.kernel.slots.get(&SIDE).pane_drag.state, drag::PaneDragState::Dragging { .. }))
                 .with_render(crate::overlays::layer::FLOATING_CHROME, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     drag::layer(s, p).into_iter().collect()

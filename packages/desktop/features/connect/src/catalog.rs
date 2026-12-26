@@ -5,6 +5,7 @@
 
 mod decode;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -38,12 +39,12 @@ struct SlotEntry<T> {
 
 struct ServerSlots<T> {
     rev: u64,
-    entries: FxHashMap<String, SlotEntry<T>>,
+    entries: HashMap<String, SlotEntry<T>>,
 }
 
 impl<T> Default for ServerSlots<T> {
     fn default() -> Self {
-        Self { rev: 0, entries: FxHashMap::default() }
+        Self { rev: 0, entries: HashMap::new() }
     }
 }
 
@@ -73,6 +74,7 @@ impl<T> ServerSlots<T> {
                 .map(|(_, e)| e.rev)
                 .min();
             let Some(min_rev) = min_rev else { break };
+            let start = evicted.len();
             self.entries.retain(|k, e| {
                 let drop_it = !k.is_empty()
                     && k.as_str() != keep_a
@@ -83,6 +85,7 @@ impl<T> ServerSlots<T> {
                 }
                 !drop_it
             });
+            evicted[start..].sort_unstable();
         }
     }
 
@@ -133,10 +136,10 @@ fn dedup_arc<T: PartialEq>(servers: &FxHashMap<ServerKey, ServerSlots<T>>, list:
 
 /// Process-wide weak intern table deduplicating identical `Arc<Integration>` items across all
 /// connected servers and windows (unconnected built-in integrations are stored once instead of N×).
-static GLOBAL_INTEGRATIONS: OnceLock<Mutex<FxHashMap<String, Vec<Weak<Integration>>>>> = OnceLock::new();
+static GLOBAL_INTEGRATIONS: OnceLock<Mutex<HashMap<String, Vec<Weak<Integration>>>>> = OnceLock::new();
 
-fn global_integrations() -> &'static Mutex<FxHashMap<String, Vec<Weak<Integration>>>> {
-    GLOBAL_INTEGRATIONS.get_or_init(|| Mutex::new(FxHashMap::default()))
+fn global_integrations() -> &'static Mutex<HashMap<String, Vec<Weak<Integration>>>> {
+    GLOBAL_INTEGRATIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(crate) fn intern_integrations(list: Vec<Integration>) -> Vec<Arc<Integration>> {
@@ -385,6 +388,17 @@ impl Catalogs {
             }
         }
     }
+
+    /// Drops only the server-default (`""`) integrations and providers slots for `server`,
+    /// keeping explicit-directory entries intact.
+    pub(crate) fn invalidate_default(&mut self, server: &ServerKey) {
+        if let Some(s) = self.integrations.get_mut(server) {
+            s.entries.remove("");
+        }
+        if let Some(s) = self.providers.get_mut(server) {
+            s.entries.remove("");
+        }
+    }
 }
 
 /// What one catalog sync read from the server; a part the server didn't answer stays as it was.
@@ -533,12 +547,12 @@ pub(crate) fn sync_catalogs_with_on(host: &mut dyn ConnectHost, server: &ServerK
 
 /// Executes the off-thread streaming reads for one catalog sync against `server` without building
 /// raw `serde_json::Value` DOMs (`packages/client/src/solid/data.ts:1067`, `packages/protocol/src/groups/model.ts`).
-pub(crate) fn fetch_read(server: &Server, dir: Option<&str>) -> CatalogRead {
+pub(crate) async fn fetch_read(server: &Server, dir: Option<&str>) -> CatalogRead {
     CatalogRead {
-        integrations: crate::picker_reads::fetch_integrations(server, dir),
-        providers: crate::picker_reads::fetch_staged(server, PickerList::Providers, dir),
-        models: crate::picker_reads::fetch_staged(server, PickerList::Models, dir),
-        agents: crate::picker_reads::fetch_staged(server, PickerList::Agents, dir),
+        integrations: crate::picker_reads::fetch_integrations(server, dir).await,
+        providers: crate::picker_reads::fetch_staged(server, PickerList::Providers, dir).await,
+        models: crate::picker_reads::fetch_staged(server, PickerList::Models, dir).await,
+        agents: crate::picker_reads::fetch_staged(server, PickerList::Agents, dir).await,
     }
 }
 
@@ -586,10 +600,10 @@ fn apply_list_part(host: &mut dyn ConnectHost, list: PickerList, dir: Option<&st
 }
 
 /// Fetches `/api/provider` and `/api/model` off the UI thread for one location (`opencode#69823`).
-pub fn fetch_provider_models(server: &Server, dir: Option<&str>) -> ProviderModelsRead {
+pub async fn fetch_provider_models(server: &Server, dir: Option<&str>) -> ProviderModelsRead {
     ProviderModelsRead {
-        providers: crate::picker_reads::fetch_staged(server, PickerList::Providers, dir),
-        models: crate::picker_reads::fetch_staged(server, PickerList::Models, dir),
+        providers: crate::picker_reads::fetch_staged(server, PickerList::Providers, dir).await,
+        models: crate::picker_reads::fetch_staged(server, PickerList::Models, dir).await,
     }
 }
 

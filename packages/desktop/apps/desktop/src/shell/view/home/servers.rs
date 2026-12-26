@@ -138,7 +138,7 @@ fn server_row(s: &App, p: &Pal, v: &ServerView, selected: bool, collapsed: bool)
     let fade = surface(hovered);
     let (menu_target, add_target) = (key.clone(), key.clone());
     let add_enabled = !v.failed() || auth;
-    let mut add = super::projects::icon_button(p, &["home-server-add-", v.key.as_str()].concat(), t!("home.project.add"), &ic::FOLDER_ADD_LEFT, false).help(t!("home.project.add"));
+    let mut add = super::projects::icon_button(p, &["home-server-add-", v.key.as_str()].concat(), &format!("{}: {}", t!("home.project.add"), v.label), &ic::FOLDER_ADD_LEFT, None).help(t!("home.project.add"));
     add = if add_enabled { add.on_press(move |s: &mut App, tx: &mut Tx| choose_project(s, &add_target, tx)) } else { add.disabled(true).opacity(0.5).hit().cursor(rune::Cursor::NotAllowed) };
     let actions = row()
         .key("actions")
@@ -149,7 +149,7 @@ fn server_row(s: &App, p: &Pal, v: &ServerView, selected: bool, collapsed: bool)
         .gap(4.0)
         .center_y()
         .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, fade.alpha(0.0)), (8.0 / actions_w, fade), (1.0, fade)])
-        .child(super::projects::icon_button(p, &menu, t!("common.moreOptions"), &ic::OUTLINE_DOTS, menu_open).menu_button(menu.clone(), move |s: &mut App, tx: &mut Tx| open_menu(s, &menu_target, tx)))
+        .child(super::projects::icon_button(p, &menu, &format!("{}: {}", t!("common.moreOptions"), v.label), &ic::OUTLINE_DOTS, Some(menu_open)).menu_button(menu.clone(), move |s: &mut App, tx: &mut Tx| open_menu(s, &menu_target, tx)))
         .child(add);
     let mut r = row()
         .key(["hs-", v.key.as_str()].concat())
@@ -277,6 +277,13 @@ fn open_menu(s: &mut App, key: &ServerKey, tx: &mut Tx) {
     if can_hide {
         menu = menu.item(Item::new("hide", t!("server.menu.hide")));
     }
+    let plugin_items = crate::plugin_host::commands::server_row_menu_items(s, key.as_str());
+    if !plugin_items.is_empty() {
+        menu = menu.separator();
+        for (item_key, title, enabled) in plugin_items {
+            menu = menu.item(Item::new(format!("plugin:{item_key}"), title).enabled(enabled));
+        }
+    }
     if http.is_some() {
         menu = menu.separator().item(Item::new("remove", [t!("dialog.server.menu.remove"), "…"].concat()));
     }
@@ -288,6 +295,7 @@ fn open_menu(s: &mut App, key: &ServerKey, tx: &mut Tx) {
             s.set_server_hidden_tx(&key, true, tx);
         }
         (Some("remove"), Some(url)) => crate::servers::remove::ask(s, url, tx),
+        (Some(p), _) if let Some(item_key) = p.strip_prefix("plugin:") => crate::plugin_host::run_menu_item(s, item_key, key.as_str(), tx),
         _ => {}
     });
 }

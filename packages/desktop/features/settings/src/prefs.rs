@@ -212,19 +212,6 @@ impl crate::Settings {
         self.transcript_media.unwrap_or(false)
     }
 
-    /// Experimental › Model favorites (`general.modelPresets`, `opencode#69456`): composer preset
-    /// menu replacing the model dialog on wider screens (off by default).
-    pub fn model_presets(&self) -> bool {
-        self.model_presets.unwrap_or(false)
-    }
-
-    /// Experimental › Model favorites in one list (`modelPresetsList`, Rune's own): the preset
-    /// menu without its Favorites and All views. On by default while the design is tried; it
-    /// shows only with Model favorites on.
-    pub fn model_presets_list(&self) -> bool {
-        self.model_presets_list.unwrap_or(true)
-    }
-
     /// Experimental › Model roles (`general.modelRoles`, `opencode#69420`): dedicated Settings ›
     /// Roles page for subagent and background task models (off by default).
     pub fn model_roles(&self) -> bool {
@@ -246,6 +233,12 @@ impl crate::Settings {
     /// results before jumping (off by default).
     pub fn find_previews(&self) -> bool {
         self.find_previews.unwrap_or(false)
+    }
+
+    /// Experimental › Unified search (`unifiedSearch`): one Search dialog with type tabs. On by
+    /// default in dev builds, off in stable and beta until it graduates.
+    pub fn unified_search(&self) -> bool {
+        self.unified_search.unwrap_or(!matches!(option_env!("OPENCODE_RUNE_BUILD_CHANNEL"), Some("stable" | "beta")))
     }
 }
 

@@ -9,20 +9,22 @@
 //! `image/gif`, Windows Qt `"image/png"`, or packed Windows `CF_DIBV5` / `CF_DIB` screenshots that
 //! fail `arboard` + `image` 0.25.10 decoding; `#2502`).
 
-use rune::{ClipboardContent, Key, KeyEvent, Tx};
+use rune::{ClipboardContent, Key, KeyEvent, KeyPlatform, Tx};
 use session_view::composer::ComposerHost;
 use session_view::composer::attachments::{self, FallbackText};
 
 use crate::App;
 
 /// Whether `ev` is a primary paste shortcut: `⌘V` on macOS, `Ctrl+V` or `Shift+Insert` elsewhere.
-pub(crate) fn is_paste_key(ev: &KeyEvent) -> bool {
+pub(crate) fn is_paste_key(ev: &KeyEvent, tx: &Tx) -> bool {
+    let mac = tx.key_platform() == KeyPlatform::Mac;
     let m = ev.mods;
-    let primary_v = ev.is_command('v')
-        && !m.alt
-        && !m.shift
-        && if cfg!(target_os = "macos") { !m.ctrl } else { !m.logo };
-    let shift_insert = !cfg!(target_os = "macos")
+    let primary = if mac { m.cmd || m.logo } else { m.ctrl || m.cmd };
+    let other = if mac { m.ctrl } else { m.logo };
+    let v_key = ev.is_command('v')
+        || (primary && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("v")));
+    let primary_v = v_key && !m.alt && !m.shift && !other;
+    let shift_insert = !mac
         && ev.key == Key::Insert
         && m.shift
         && !m.ctrl
@@ -43,6 +45,7 @@ pub(crate) fn restore_focus_on_window_return(s: &mut App, tx: &mut Tx) {
         || s.window.is_settings()
         || s.fixture_run.stage.is_some()
         || !crate::auto_focus_composer(tx)
+        || crate::speech::system_screen_reader_active(s, tx)
         || !s.takes_stray_keys()
         || !s.composer_mounted()
         || s.kernel.slots.get(&crate::add_menu::ADD_MENU).open()
@@ -69,7 +72,7 @@ pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.takes_stray_keys() {
         return false;
     }
-    if is_paste_key(ev) {
+    if is_paste_key(ev, tx) {
         s.focus_for_stray_key(tx);
         request_paste(s, false, tx);
         return true;
@@ -80,6 +83,16 @@ pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if text.is_empty() || text == " " || text.chars().any(char::is_control) {
+        return false;
+    }
+    // While an OS screen reader reads a document or caret-browsing surface, keep printable keys
+    // (such as NVDA/JAWS/Narrator/VoiceOver/Orca browse-mode quick-nav keys) there instead of
+    // stealing focus to the composer, while preserving `/` for slash-command entry. Use
+    // `system_screen_reader()` instead of `assistive_technology()` so non-screen-reader
+    // accessibility utilities (such as Raycast, Rectangle, or PowerToys) do not block typing;
+    // it also returns `false` on `wasm32`, where browser screen readers intercept browse-mode
+    // quick-nav keys before they reach the page. Explicit `ScreenReaderMode` overrides it.
+    if text != "/" && crate::speech::system_screen_reader_active(s, tx) {
         return false;
     }
     s.focus_for_stray_key(tx);
@@ -315,10 +328,12 @@ impl App {
     pub(crate) fn other_editor_active(&self) -> bool {
         self.kernel.slots.get(&crate::panels::SIDE).focus.is_focused()
             || self.kernel.slots.get(&crate::find::FIND).input.focused
+            || crate::find::split::is_loading_pending(self)
+            || crate::line_comments::split::is_pending_modal_open(self)
             || self.search.focused
             || crate::plugin_host::field_focused(self)
             || self.kernel.slots.get(&crate::session_menu::MENUS).renaming().is_some()
-            || crate::shell::navigation::groups::is_renaming(self)
+            || self.kernel.slots.get(&crate::tabs::sections::SECTIONS).naming.editing().is_some()
             || self.kernel.slots.get(&crate::quote::QUOTE).comment.draft().is_some_and(|d| d.focused)
             || crate::files::split::ready_module(self).is_some_and(|m| (m.find_focused)(self))
     }
