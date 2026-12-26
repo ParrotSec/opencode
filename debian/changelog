@@ -1,3 +1,12 @@
+opencode (2.6.7-0parrot2) echo; urgency=medium
+
+  * Build with the latest stable Bun release 1.5.0, which satisfies
+    upstream packageManager range ^1.4.4.
+  * Verify the downloaded Bun toolchain archive against its published
+    SHA-256 for each supported architecture.
+
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Sat, 26 Dec 2026 20:08:18 +0100
+
 opencode (2.6.7-0parrot1) echo; urgency=medium
 
   * New upstream version 2.6.7.

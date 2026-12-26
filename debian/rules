@@ -7,8 +7,8 @@
 # binary that embeds the Bun runtime and all JS dependencies. Bun is not
 # packaged in Debian, so this build:
 #
-#   1. downloads the Bun toolchain (pinned to upstream's packageManager
-#      version) from the network,
+#   1. downloads the Bun toolchain (pinned to the latest stable Bun release
+#      accepted by upstream's packageManager range) from the network,
 #   2. installs the npm dependencies with `bun install` (pinned by the
 #      committed bun.lock), and
 #   3. builds the CLI for the build host's architecture only with
@@ -55,26 +55,27 @@ include /usr/share/dpkg/architecture.mk
 # (install cache, tmp). Redirect HOME into the build tree.
 export HOME := $(CURDIR)/debian/fakehome
 
-# Upstream version and the Bun version upstream requires. Both are derived
-# (from the Debian changelog and the root package.json "packageManager"
-# field) so a new upstream release no longer needs manual rules edits.
+# Upstream version is derived from the Debian changelog. Bun is pinned to the
+# latest stable release satisfying upstream's root package.json packageManager
+# range (^1.4.4 accepts 1.5.0) so a new upstream release does not silently
+# switch toolchains.
 #
 # OPENCODE_VERSION must stay set: upstream's build scripts fall back to
 # `git branch --show-current` without it, which fails in a build tree
 # unpacked from the orig tarball (no .git).
 UPSTREAM_VERSION := $(shell dpkg-parsechangelog -SVersion | sed -n 's/-[^-]*$$//p')
-BUN_VERSION := $(shell sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' package.json)
-ifeq ($(strip $(BUN_VERSION)),)
-$(error opencode: cannot read the required Bun version from package.json "packageManager")
-endif
+BUN_VERSION := 1.5.0
 
-# Debian arch -> Bun build target name.
+# Debian arch -> Bun build target name and release archive SHA-256
+# (from bun-v$(BUN_VERSION)/SHASUMS256.txt on the oven-sh/bun GitHub release).
 ifeq ($(DEB_HOST_ARCH),amd64)
 BUN_TARGET_ARCH := x64
 BUN_DL_ARCH := x64
+BUN_SHA256 := a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
 else ifeq ($(DEB_HOST_ARCH),arm64)
 BUN_TARGET_ARCH := arm64
 BUN_DL_ARCH := aarch64
+BUN_SHA256 := 24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
 else
 $(error opencode: unsupported DEB_HOST_ARCH $(DEB_HOST_ARCH))
 endif
@@ -101,6 +102,7 @@ override_dh_auto_configure:
 	curl -fSL --retry 3 --speed-limit 1024 --speed-time 60 \
 		-o "$(BUN_HOME)/bun.zip" \
 		"https://github.com/oven-sh/bun/releases/download/bun-v$(BUN_VERSION)/bun-linux-$(BUN_DL_ARCH).zip"; \
+	echo "$(BUN_SHA256)  $(BUN_HOME)/bun.zip" | sha256sum -c -; \
 	unzip -q -o "$(BUN_HOME)/bun.zip" -d "$(BUN_HOME)"; \
 	mv "$(BUN_HOME)/bun-linux-$(BUN_DL_ARCH)" "$(BUN_HOME)/bun"; \
 	rm -f "$(BUN_HOME)/bun.zip"; \
